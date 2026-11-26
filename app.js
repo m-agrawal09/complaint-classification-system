@@ -1,5 +1,5 @@
 /**
- * AI-Based Complaint Classification Engine & UI Controller
+ * AI-Based Complaint Classification Engine & Interactive UI Controller
  */
 
 const CATEGORIES = {
@@ -73,13 +73,12 @@ const CATEGORIES = {
 
 const URGENT_TRIGGERS = [
   "fire", "leak", "electric shock", "harassment", "emergency", "urgent",
-  "broken glass", "collapsed", "hazard", "food poison", "assault", "severe"
+  "broken glass", "hazard", "food poison", "assault", "severe", "spark"
 ];
 
 const STATUS_LIST = ["Pending", "Assigned", "In Progress", "Resolved", "Closed"];
 const CAT_KEYS = Object.keys(CATEGORIES);
 
-// Regex matching map
 const MATCH_RULES = {};
 CAT_KEYS.forEach(cat => {
   MATCH_RULES[cat] = CATEGORIES[cat].keywords.map(kw => ({
@@ -94,11 +93,12 @@ const EXAMPLES = [
   "Semester exam result missing marks for data structures subject.",
   "Tuition fee deducted twice from bank account. Refund needed.",
   "Wi-Fi down in engineering block and student portal gives error 502.",
-  "Ceiling fan wire sparking in lecture hall 302.",
+  "Ceiling fan sparking wire fire in lecture hall 302.",
   "Bonafide certificate request delayed for over two weeks."
 ];
 
 let COMPLAINTS = [];
+let ACTIVE_INSPECT_ID = null;
 
 // DOM Helpers
 const $ = sel => document.querySelector(sel);
@@ -111,6 +111,21 @@ const escapeHTML = str => String(str || "").replace(/[&<>"]/g, c => ({
 const formatDate = ts => new Date(ts).toLocaleString("en-US", {
   month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false
 });
+
+// Toast System
+function showToast(message) {
+  const container = $("#toast-container");
+  if (!container) return;
+  const toast = document.createElement("div");
+  toast.className = "toast";
+  toast.innerHTML = `<span>${escapeHTML(message)}</span>`;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transition = "opacity 0.2s ease";
+    setTimeout(() => toast.remove(), 200);
+  }, 2600);
+}
 
 // Storage
 function loadData() {
@@ -127,7 +142,7 @@ function saveData() {
   } catch (e) {}
 }
 
-// Classification NLP Engine
+// NLP Engine
 function classifyText(text) {
   const scores = {};
   const matchedTerms = {};
@@ -160,7 +175,7 @@ function classifyText(text) {
   if (scores[primaryCat] <= 0) {
     return {
       category: "Other",
-      confidence: 40,
+      confidence: 38,
       matched: [],
       secondary: null,
       urgency,
@@ -171,7 +186,6 @@ function classifyText(text) {
 
   const ratio = scores[primaryCat] / Math.max(1, totalScore);
   const confidence = Math.min(98, Math.round(52 + (ratio * 40) + Math.min(6, scores[primaryCat] * 2)));
-
   const secondary = (scores[secondaryCat] >= 2 && scores[secondaryCat] >= 0.5 * scores[primaryCat])
     ? secondaryCat
     : null;
@@ -190,9 +204,8 @@ function classifyText(text) {
 }
 
 function generateId() {
-  const prefix = "CMP-";
   const num = 1000 + COMPLAINTS.length + 1;
-  return prefix + num;
+  return "CMP-" + num;
 }
 
 function highlightText(text, terms) {
@@ -203,6 +216,40 @@ function highlightText(text, terms) {
     res = res.replace(rx, "<mark>$1</mark>");
   });
   return res;
+}
+
+// Live typing classification handler
+function handleLiveTyping() {
+  const text = $("#in-text").value.trim();
+  const charCountEl = $("#char-counter");
+  const liveTag = $("#live-detect-tag");
+  const liveUrgency = $("#live-urgency-tag");
+
+  if (charCountEl) charCountEl.textContent = `${text.length} chars`;
+
+  if (text.length < 5) {
+    if (liveTag) {
+      liveTag.textContent = "Awaiting input...";
+      liveTag.classList.remove("active");
+    }
+    if (liveUrgency) liveUrgency.style.display = "none";
+    return;
+  }
+
+  const analysis = classifyText(text);
+  if (liveTag) {
+    liveTag.textContent = `${analysis.category} (${analysis.confidence}%)`;
+    liveTag.classList.add("active");
+  }
+
+  if (liveUrgency) {
+    if (analysis.urgency === "Urgent") {
+      liveUrgency.style.display = "inline-flex";
+      liveUrgency.textContent = "High Urgency";
+    } else {
+      liveUrgency.style.display = "none";
+    }
+  }
 }
 
 // Navigation & View Controller
@@ -229,7 +276,7 @@ function switchView(viewName) {
     renderRouting();
   }
 
-  // Close mobile sidebar
+  closeDrawer();
   $("#sidebar").classList.remove("open");
   $("#sidebar-overlay").classList.remove("active");
 }
@@ -252,16 +299,15 @@ async function handleSubmission() {
   const btnSubmit = $("#btn-submit");
   btnSubmit.disabled = true;
 
-  // Show processing UI
   $("#submit-idle").style.display = "none";
   $("#submit-result").style.display = "none";
   $("#submit-pipeline").style.display = "block";
 
   const steps = [
-    "Tokenizing input",
-    "Extracting semantic keywords",
-    "Calculating category weights",
-    "Routing to department"
+    "Tokenizing input stream",
+    "Extracting semantic vocabulary",
+    "Evaluating confidence weights",
+    "Assigning target department"
   ];
 
   const pipelineUl = $("#pipeline-steps");
@@ -275,7 +321,7 @@ async function handleSubmission() {
   for (let i = 0; i < steps.length; i++) {
     const item = pipelineUl.children[i];
     item.classList.add("active");
-    await new Promise(r => setTimeout(r, 260));
+    await new Promise(r => setTimeout(r, 220));
     item.classList.remove("active");
     item.classList.add("done");
   }
@@ -311,6 +357,7 @@ async function handleSubmission() {
   renderSubmissionResult(record);
   btnSubmit.disabled = false;
   updateStatsHeader();
+  showToast(`Filed ${complaintId} → ${analysis.dept}`);
 }
 
 function renderSubmissionResult(record) {
@@ -330,10 +377,10 @@ function renderSubmissionResult(record) {
       <div>${urgencyBadge}</div>
     </div>
 
-    <div style="margin-bottom:12px;">
+    <div style="margin-bottom:14px;">
       <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); margin-bottom:4px;">
-        <span>AI Match Confidence</span>
-        <span>${record.confidence}%</span>
+        <span>AI Confidence</span>
+        <span class="font-mono">${record.confidence}%</span>
       </div>
       <div class="progress-bar">
         <div class="progress-fill tertiary" style="width: ${record.confidence}%;"></div>
@@ -341,11 +388,11 @@ function renderSubmissionResult(record) {
     </div>
 
     <div class="kv-grid">
-      <div class="kv-key">Complaint ID</div>
-      <div class="kv-val"><strong>${record.id}</strong></div>
+      <div class="kv-key">Ticket ID</div>
+      <div class="kv-val"><span class="font-mono"><strong>${record.id}</strong></span></div>
       <div class="kv-key">Department</div>
       <div class="kv-val">${escapeHTML(record.department)}</div>
-      <div class="kv-key">Est. SLA</div>
+      <div class="kv-key">SLA Target</div>
       <div class="kv-val">${record.sla}</div>
       <div class="kv-key">Status</div>
       <div class="kv-val"><span class="badge badge-assigned">${record.status}</span></div>
@@ -353,41 +400,51 @@ function renderSubmissionResult(record) {
       <div class="kv-val">${record.matched.length ? record.matched.map(m => `<mark>${escapeHTML(m)}</mark>`).join(" ") : "None"}</div>
     </div>
 
-    <div style="font-size:13px; color:var(--text-muted); border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
+    <div style="font-size:13px; line-height:1.5; color:var(--text-muted); border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
       ${highlightText(record.text, record.matched)}
     </div>
 
     ${record.secondary ? `
       <div class="notice">
-        Secondary Intent: <strong>${escapeHTML(record.secondary)}</strong>. Department may cross-route.
+        Secondary issue detected: <strong>${escapeHTML(record.secondary)}</strong>. Department can cross-assign.
       </div>
     ` : ""}
 
-    <button class="btn btn-outlined btn-sm" id="btn-submit-another" style="margin-top:14px;">
-      File Another
-    </button>
+    <div style="display:flex; gap:10px; margin-top:16px;">
+      <button class="btn btn-outlined btn-sm" id="btn-submit-another">
+        File Another
+      </button>
+      <button class="btn btn-secondary btn-sm" id="btn-view-queue">
+        View in Queue
+      </button>
+    </div>
   `;
 
   $("#btn-submit-another").onclick = () => {
     $("#in-text").value = "";
+    handleLiveTyping();
     resBox.style.display = "none";
     $("#submit-idle").style.display = "block";
+  };
+
+  $("#btn-view-queue").onclick = () => {
+    switchView("triage");
   };
 }
 
 // Track Logic
-function handleTrack() {
-  const query = $("#track-id").value.trim().toUpperCase();
+function handleTrack(targetId) {
+  const query = (targetId || $("#track-id").value || "").trim().toUpperCase();
   const outBox = $("#track-output");
 
   if (!query) {
-    outBox.innerHTML = `<div class="card" style="text-align:center; color:var(--text-muted);">Enter a Complaint ID to look up.</div>`;
+    outBox.innerHTML = `<div class="card" style="text-align:center; color:var(--text-muted); padding:32px;">Enter a Complaint ID above to view history.</div>`;
     return;
   }
 
   const item = COMPLAINTS.find(c => c.id === query);
   if (!item) {
-    outBox.innerHTML = `<div class="card" style="text-align:center; color:var(--text-muted);">No complaint record found for ID: ${escapeHTML(query)}</div>`;
+    outBox.innerHTML = `<div class="card" style="text-align:center; color:var(--text-muted); padding:32px;">No complaint found for ID: <strong>${escapeHTML(query)}</strong></div>`;
     return;
   }
 
@@ -397,7 +454,7 @@ function handleTrack() {
     <div class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">${item.id}</div>
+          <div class="card-title font-mono">${item.id}</div>
           <div class="card-desc">${escapeHTML(item.category)} &bull; ${escapeHTML(item.department)}</div>
         </div>
         <span class="badge badge-${item.status.toLowerCase().replace(" ", "-")}">${item.status}</span>
@@ -412,12 +469,12 @@ function handleTrack() {
       </div>
 
       <div class="kv-grid">
-        <div class="kv-key">Filed By</div>
+        <div class="kv-key">Reporter</div>
         <div class="kv-val">${escapeHTML(item.name)} ${item.studentId ? `(${escapeHTML(item.studentId)})` : ""}</div>
-        <div class="kv-key">Submitted</div>
+        <div class="kv-key">Logged</div>
         <div class="kv-val">${formatDate(item.createdAt)}</div>
         <div class="kv-key">Confidence</div>
-        <div class="kv-val">${item.confidence}%</div>
+        <div class="kv-val font-mono">${item.confidence}%</div>
         <div class="kv-key">Urgency</div>
         <div class="kv-val">${item.urgency}</div>
       </div>
@@ -426,17 +483,94 @@ function handleTrack() {
         ${escapeHTML(item.text)}
       </div>
 
-      <div style="margin-top:14px;">
-        <div style="font-size:12px; font-weight:600; color:var(--text-muted); margin-bottom:6px;">Resolution Audit Log</div>
+      <div style="margin-top:18px;">
+        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted); margin-bottom:8px;">Audit History</div>
         ${item.history.map(h => `
-          <div style="font-size:12px; color:var(--text-muted); display:flex; justify-content:space-between; padding:3px 0;">
+          <div style="font-size:12px; color:var(--text-muted); display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border);">
             <span>${h.status}</span>
-            <span>${formatDate(h.time)}</span>
+            <span class="font-mono">${formatDate(h.time)}</span>
           </div>
         `).join("")}
       </div>
     </div>
   `;
+}
+
+// Drawer Controller
+function openDrawer(id) {
+  const item = COMPLAINTS.find(c => c.id === id);
+  if (!item) return;
+  ACTIVE_INSPECT_ID = id;
+
+  $("#drawer-id").textContent = item.id;
+  $("#drawer-category").textContent = item.category;
+  $("#drawer-body-content").innerHTML = `
+    <div style="margin-bottom:16px;">
+      <div style="font-size:11.5px; text-transform:uppercase; font-weight:700; color:var(--text-muted); margin-bottom:6px;">Summary</div>
+      <div style="font-size:13px; line-height:1.5; background:var(--bg-surface-subtle); padding:12px; border-radius:var(--radius-md); border:1px solid var(--border);">
+        ${escapeHTML(item.text)}
+      </div>
+    </div>
+
+    <div class="kv-grid">
+      <div class="kv-key">Department</div>
+      <div class="kv-val">
+        <select id="drawer-dept-select" style="padding:4px 8px; font-size:12px;">
+          ${CAT_KEYS.map(k => `<option value="${CATEGORIES[k].dept}" ${CATEGORIES[k].dept === item.department ? "selected" : ""}>${CATEGORIES[k].dept}</option>`).join("")}
+        </select>
+      </div>
+      <div class="kv-key">Status</div>
+      <div class="kv-val">
+        <select id="drawer-status-select" style="padding:4px 8px; font-size:12px;">
+          ${STATUS_LIST.map(st => `<option value="${st}" ${st === item.status ? "selected" : ""}>${st}</option>`).join("")}
+        </select>
+      </div>
+      <div class="kv-key">Reporter</div>
+      <div class="kv-val">${escapeHTML(item.name)} ${item.email ? `&lt;${escapeHTML(item.email)}&gt;` : ""}</div>
+      <div class="kv-key">Confidence</div>
+      <div class="kv-val font-mono">${item.confidence}%</div>
+      <div class="kv-key">SLA</div>
+      <div class="kv-val">${item.sla}</div>
+      <div class="kv-key">Urgency</div>
+      <div class="kv-val">${item.urgency === "Urgent" ? `<span class="badge badge-urgent">Urgent</span>` : "Standard"}</div>
+    </div>
+
+    <div style="margin-top:16px;">
+      <div style="font-size:11.5px; text-transform:uppercase; font-weight:700; color:var(--text-muted); margin-bottom:8px;">Timeline</div>
+      ${item.history.map(h => `
+        <div style="font-size:11.5px; color:var(--text-muted); display:flex; justify-content:space-between; padding:3px 0;">
+          <span>${h.status}</span>
+          <span class="font-mono">${formatDate(h.time)}</span>
+        </div>
+      `).join("")}
+    </div>
+  `;
+
+  $("#drawer-status-select").onchange = e => {
+    item.status = e.target.value;
+    item.history.push({ status: item.status, time: Date.now() });
+    saveData();
+    renderTriage();
+    updateStatsHeader();
+    showToast(`Status set to ${item.status}`);
+  };
+
+  $("#drawer-dept-select").onchange = e => {
+    item.department = e.target.value;
+    item.history.push({ status: `Re-routed to ${item.department}`, time: Date.now() });
+    saveData();
+    renderTriage();
+    showToast(`Re-routed to ${item.department}`);
+  };
+
+  $("#drawer").classList.add("active");
+  $("#drawer-backdrop").classList.add("active");
+}
+
+function closeDrawer() {
+  $("#drawer").classList.remove("active");
+  $("#drawer-backdrop").classList.remove("active");
+  ACTIVE_INSPECT_ID = null;
 }
 
 // Triage Dashboard Logic
@@ -451,7 +585,7 @@ function renderTriage() {
   $("#stat-inprog").textContent = inProg;
   $("#stat-resolved").textContent = resolved;
 
-  // Render Category Distribution
+  // Category Distribution Chart
   const catChart = $("#chart-categories");
   const catCounts = {};
   CAT_KEYS.forEach(c => catCounts[c] = 0);
@@ -474,7 +608,7 @@ function renderTriage() {
     `;
   }).join("");
 
-  // Filter Table
+  // Filters & Search
   const filterCat = $("#filter-cat").value;
   const filterStat = $("#filter-status").value;
   const query = ($("#filter-search").value || "").toLowerCase().trim();
@@ -494,14 +628,14 @@ function renderTriage() {
 
   const tbody = $("#table-body");
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:24px;">No complaints match query.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:32px;">No complaints match active filter.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = filtered.map(item => `
-    <tr>
-      <td><strong>${item.id}</strong></td>
-      <td style="max-width:280px;">
+    <tr class="table-row" data-id="${item.id}">
+      <td><strong class="font-mono">${item.id}</strong></td>
+      <td style="max-width:260px;">
         <div style="font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
           ${escapeHTML(item.text)}
         </div>
@@ -509,19 +643,23 @@ function renderTriage() {
       </td>
       <td>
         <span>${escapeHTML(item.category)}</span>
-        <span style="font-size:11.5px; color:var(--text-muted); display:block;">${item.confidence}%</span>
+        <span style="font-size:11px; color:var(--text-muted); display:block;" class="font-mono">${item.confidence}%</span>
       </td>
       <td>${escapeHTML(item.department)}</td>
       <td>
-        <select class="status-select" data-id="${item.id}" style="padding:4px 8px; font-size:12px; border-radius:var(--radius-sm);">
+        <select class="status-select" data-id="${item.id}" style="padding:4px 8px; font-size:11.5px; border-radius:var(--radius-sm);" onclick="event.stopPropagation();">
           ${STATUS_LIST.map(st => `
             <option value="${st}" ${st === item.status ? "selected" : ""}>${st}</option>
           `).join("")}
         </select>
       </td>
-      <td style="font-size:12px; color:var(--text-muted);">${formatDate(item.createdAt)}</td>
+      <td style="font-size:11.5px; color:var(--text-muted);">${formatDate(item.createdAt)}</td>
     </tr>
   `).join("");
+
+  $$("#table-body tr.table-row").forEach(row => {
+    row.onclick = () => openDrawer(row.dataset.id);
+  });
 
   $$(".status-select").forEach(sel => {
     sel.onchange = e => {
@@ -533,6 +671,7 @@ function renderTriage() {
         saveData();
         renderTriage();
         updateStatsHeader();
+        showToast(`Updated ${id} to ${target.status}`);
       }
     };
   });
@@ -546,7 +685,7 @@ function renderRouting() {
       <tr>
         <td><strong>${cat}</strong></td>
         <td>${escapeHTML(item.dept)}</td>
-        <td><span class="badge">${item.sla}</span></td>
+        <td><span class="badge font-mono">${item.sla}</span></td>
         <td style="font-size:12px; color:var(--text-muted);">${item.keywords.slice(0, 8).join(", ") || "General fallback"}</td>
       </tr>
     `;
@@ -556,6 +695,8 @@ function renderRouting() {
 function updateStatsHeader() {
   const activeCount = COMPLAINTS.filter(c => c.status !== "Resolved" && c.status !== "Closed").length;
   $("#header-active-count").textContent = `${activeCount} Open`;
+  const navBadge = $("#nav-triage-count");
+  if (navBadge) navBadge.textContent = activeCount;
 }
 
 // Sample Data Generator
@@ -573,7 +714,7 @@ function seedSampleData() {
     const analysis = classifyText(s.text);
     const id = generateId();
     const st = STATUS_LIST[idx % STATUS_LIST.length];
-    const created = Date.now() - (idx + 1) * 3600000 * 4;
+    const created = Date.now() - (idx + 1) * 3600000 * 3;
 
     COMPLAINTS.push({
       id,
@@ -600,6 +741,80 @@ function seedSampleData() {
   saveData();
   renderTriage();
   updateStatsHeader();
+  showToast("Loaded 6 test complaints");
+}
+
+// Live Stream Simulation
+async function simulateStream() {
+  const streamQueue = [
+    { name: "Vikram Sen", text: "Broken pipe leaking drinking water on 1st floor corridor." },
+    { name: "Ananya Roy", text: "Late submission penalty fee incorrectly applied to my ledger." },
+    { name: "Harsh Vardhan", text: "Hostel room fan regulator broke and sparks when turned on." }
+  ];
+
+  showToast("Simulating incoming complaints stream...");
+  for (const s of streamQueue) {
+    await new Promise(r => setTimeout(r, 650));
+    const analysis = classifyText(s.text);
+    const id = generateId();
+    const record = {
+      id,
+      name: s.name,
+      studentId: "STU-" + Math.floor(1000 + Math.random() * 9000),
+      email: s.name.toLowerCase().replace(" ", ".") + "@univ.edu",
+      text: s.text,
+      category: analysis.category,
+      confidence: analysis.confidence,
+      department: analysis.dept,
+      urgency: analysis.urgency,
+      sla: analysis.sla,
+      status: "Assigned",
+      createdAt: Date.now(),
+      history: [
+        { status: "Submitted", time: Date.now() },
+        { status: "Assigned", time: Date.now() }
+      ],
+      secondary: analysis.secondary,
+      matched: analysis.matched
+    };
+    COMPLAINTS.push(record);
+    saveData();
+    renderTriage();
+    updateStatsHeader();
+    showToast(`New Ticket: ${id} → ${analysis.category}`);
+  }
+}
+
+// CSV Export
+function exportCSV() {
+  if (!COMPLAINTS.length) {
+    showToast("No complaints to export");
+    return;
+  }
+  const headers = ["ID", "Name", "Student_ID", "Email", "Category", "Confidence", "Department", "Urgency", "Status", "Date", "Complaint_Text"];
+  const rows = COMPLAINTS.map(c => [
+    c.id,
+    `"${(c.name || "").replace(/"/g, '""')}"`,
+    c.studentId || "",
+    c.email || "",
+    c.category,
+    `${c.confidence}%`,
+    `"${c.department}"`,
+    c.urgency,
+    c.status,
+    new Date(c.createdAt).toISOString(),
+    `"${(c.text || "").replace(/"/g, '""')}"`
+  ]);
+
+  const csvContent = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `complaints_export_${Date.now()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("Exported complaints to CSV");
 }
 
 // Theme Controller
@@ -614,6 +829,7 @@ function initTheme() {
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("app_theme", next);
     updateThemeToggleUI(next);
+    showToast(`Switched to ${next} theme`);
   };
 }
 
@@ -629,12 +845,12 @@ function init() {
   loadData();
   initTheme();
 
-  // Navigation events
+  // Navigation
   $$(".nav-item").forEach(item => {
     item.onclick = () => switchView(item.dataset.view);
   });
 
-  // Mobile menu toggle
+  // Mobile menu
   $("#menu-toggle-btn").onclick = () => {
     $("#sidebar").classList.toggle("open");
     $("#sidebar-overlay").classList.toggle("active");
@@ -645,7 +861,14 @@ function init() {
     $("#sidebar-overlay").classList.remove("active");
   };
 
-  // Populate quick example chips
+  // Drawer Close
+  $("#drawer-close-btn").onclick = closeDrawer;
+  $("#drawer-backdrop").onclick = closeDrawer;
+  window.addEventListener("keydown", e => {
+    if (e.key === "Escape") closeDrawer();
+  });
+
+  // Quick Chips
   const chipsContainer = $("#quick-chips");
   if (chipsContainer) {
     chipsContainer.innerHTML = EXAMPLES.map(ex => `
@@ -655,11 +878,15 @@ function init() {
     $$("#quick-chips .chip").forEach((chip, i) => {
       chip.onclick = () => {
         $("#in-text").value = EXAMPLES[i];
+        handleLiveTyping();
       };
     });
   }
 
-  // Populate category filters in Triage
+  // Real-time live input binding
+  $("#in-text").oninput = handleLiveTyping;
+
+  // Filter bindings
   const catFilter = $("#filter-cat");
   if (catFilter) {
     catFilter.innerHTML = `<option value="">All Categories</option>` +
@@ -679,23 +906,50 @@ function init() {
     searchInput.oninput = renderTriage;
   }
 
-  // Form submit
+  // Actions
   $("#btn-submit").onclick = handleSubmission;
-
-  // Track button
-  $("#btn-track").onclick = handleTrack;
+  $("#btn-track").onclick = () => handleTrack();
   $("#track-id").onkeydown = e => {
     if (e.key === "Enter") handleTrack();
   };
 
-  // Data management buttons
   $("#btn-seed-data").onclick = seedSampleData;
   $("#btn-clear-data").onclick = () => {
-    if (confirm("Reset all complaints?")) {
+    if (confirm("Reset all stored complaint records?")) {
       COMPLAINTS = [];
       saveData();
       renderTriage();
       updateStatsHeader();
+      showToast("All complaints cleared");
+    }
+  };
+
+  $("#btn-simulate-stream").onclick = simulateStream;
+  $("#btn-export-csv").onclick = exportCSV;
+
+  // Drawer action delete
+  $("#drawer-delete-btn").onclick = () => {
+    if (!ACTIVE_INSPECT_ID) return;
+    COMPLAINTS = COMPLAINTS.filter(c => c.id !== ACTIVE_INSPECT_ID);
+    saveData();
+    renderTriage();
+    updateStatsHeader();
+    showToast(`Deleted ${ACTIVE_INSPECT_ID}`);
+    closeDrawer();
+  };
+
+  // Drawer action quick-resolve
+  $("#drawer-resolve-btn").onclick = () => {
+    if (!ACTIVE_INSPECT_ID) return;
+    const item = COMPLAINTS.find(c => c.id === ACTIVE_INSPECT_ID);
+    if (item) {
+      item.status = "Resolved";
+      item.history.push({ status: "Resolved", time: Date.now() });
+      saveData();
+      renderTriage();
+      updateStatsHeader();
+      showToast(`Marked ${ACTIVE_INSPECT_ID} Resolved`);
+      closeDrawer();
     }
   };
 
